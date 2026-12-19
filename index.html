@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0B0F19">
+<title>Teleprompter</title>
+<style>
+  :root { --bg:#0B0F19; --panel:#151B2B; --ink:#F5F5F0; --muted:#8A93A6; --accent:#F97316; }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; background:var(--bg); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; }
+  .hidden { display:none !important; }
+
+  /* EDIT SCREEN */
+  #edit { max-width:640px; margin:0 auto; padding:20px 16px 40px; display:flex; flex-direction:column; gap:14px; min-height:100%; }
+  h1 { font-size:22px; letter-spacing:.2px; }
+  h1 span { color:var(--accent); }
+  .sub { color:var(--muted); font-size:14px; margin-top:-8px; }
+  textarea { width:100%; min-height:42vh; background:var(--panel); color:var(--ink); border:1px solid #2A3247; border-radius:12px; padding:14px; font-size:16px; line-height:1.5; resize:vertical; font-family:inherit; }
+  textarea:focus { outline:2px solid var(--accent); border-color:transparent; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--panel); border-radius:12px; padding:12px 14px; }
+  .row label { font-size:15px; }
+  .row .val { color:var(--accent); font-weight:700; min-width:34px; text-align:right; }
+  input[type=range] { flex:1; accent-color:var(--accent); height:28px; }
+  .toggle { width:52px; height:30px; border-radius:30px; background:#2A3247; position:relative; border:none; cursor:pointer; flex-shrink:0; }
+  .toggle::after { content:""; position:absolute; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#fff; transition:left .15s; }
+  .toggle.on { background:var(--accent); }
+  .toggle.on::after { left:25px; }
+  .btn { border:none; border-radius:12px; padding:16px; font-size:17px; font-weight:700; cursor:pointer; }
+  .btn-primary { background:var(--accent); color:#111; }
+  .btn-ghost { background:transparent; color:var(--muted); border:1px solid #2A3247; font-weight:500; font-size:14px; padding:10px; }
+  .hint { color:var(--muted); font-size:13px; line-height:1.5; }
+
+  /* PROMPT SCREEN */
+  #prompt { position:fixed; inset:0; background:#000; overflow:hidden; }
+  #track { position:absolute; left:0; right:0; top:0; will-change:transform; }
+  #text { padding:0 7vw; line-height:1.45; font-weight:600; white-space:pre-wrap; word-wrap:break-word; }
+  #text p { margin-bottom:.9em; }
+  #prompt.mirror #track { transform-origin:center; }
+  #guide { position:absolute; left:0; right:0; height:3.2em; border-top:2px solid rgba(249,115,22,.55); border-bottom:2px solid rgba(249,115,22,.55); background:rgba(249,115,22,.07); pointer-events:none; }
+  #fadeTop, #fadeBot { position:absolute; left:0; right:0; pointer-events:none; }
+  #fadeTop { top:0; height:12vh; background:linear-gradient(#000,transparent); }
+  #fadeBot { bottom:0; height:22vh; background:linear-gradient(transparent,#000); }
+  #count { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:30vw; font-weight:800; color:var(--accent); background:rgba(0,0,0,.6); }
+  #bar { position:absolute; left:0; right:0; bottom:0; display:flex; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:rgba(11,15,25,.92); transition:opacity .25s; }
+  #bar.faded { opacity:0; pointer-events:none; }
+  #bar button { flex:1; border:none; border-radius:10px; padding:12px 6px; font-size:15px; font-weight:700; background:#1E2638; color:#fff; cursor:pointer; }
+  #bar button.main { background:var(--accent); color:#111; flex:1.4; }
+  #status { position:absolute; top:calc(10px + env(safe-area-inset-top)); right:12px; font-size:13px; color:var(--muted); background:rgba(0,0,0,.5); padding:4px 10px; border-radius:20px; }
+</style>
+</head>
+<body>
+
+<section id="edit">
+  <h1>Teleprompter <span>·</span> 365 Days of Building</h1>
+  <p class="sub">No ads. No sign-up. Paste your script and go.</p>
+
+  <textarea id="script" spellcheck="false"></textarea>
+
+  <div class="row"><label for="speed">Speed</label><input type="range" id="speed" min="1" max="20" step="1"><span class="val" id="speedVal"></span></div>
+  <div class="row"><label for="size">Text size</label><input type="range" id="size" min="24" max="72" step="2"><span class="val" id="sizeVal"></span></div>
+  <div class="row"><label for="guidePos">Reading line</label><input type="range" id="guidePos" min="8" max="60" step="1"><span class="val" id="guideVal"></span></div>
+  <div class="row"><label>Hide pause marks ( / and // )</label><button class="toggle" id="cleanT" aria-label="Hide pause marks"></button></div>
+  <div class="row"><label>Mirror text (for a glass prompter)</label><button class="toggle" id="mirrorT" aria-label="Mirror text"></button></div>
+  <div class="row"><label>3-second countdown</label><button class="toggle" id="countT" aria-label="Countdown"></button></div>
+
+  <button class="btn btn-primary" id="start">Start</button>
+  <button class="btn btn-ghost" id="reset">Load Script 1 (Day 1 launch)</button>
+  <p class="hint">Tip: put your phone just below the camera lens and move the reading line near the top of the screen, so your eyes stay close to the lens. While prompting: tap the screen to pause or play. On a laptop, press Space to pause, and the up and down arrows to change speed.</p>
+</section>
+
+<section id="prompt" class="hidden">
+  <div id="track"><div id="text"></div></div>
+  <div id="fadeTop"></div><div id="fadeBot"></div>
+  <div id="guide"></div>
+  <div id="status"></div>
+  <div id="count" class="hidden"></div>
+  <div id="bar">
+    <button id="slower">Slower</button>
+    <button id="play" class="main">Pause</button>
+    <button id="faster">Faster</button>
+    <button id="restart">Restart</button>
+    <button id="back">Edit</button>
+  </div>
+</section>
+
+<script>
+(function () {
+  var DEFAULT_SCRIPT = [
+    "For the next 365 days / I'm documenting EVERYTHING. //",
+    "I'm Princess. / I'm the founder of PoolFi, / and I'm building from Enugu, Nigeria. //",
+    "2026 taught me how to BUILD. / I shipped products, / won some rooms, / lost some others. / But I did most of it quietly. //",
+    "2027 is different. / This year, / I'm showing up. //",
+    "Every week, / I'll break down the African and Web3 startups that are winning RIGHT now: / how they started, / how they grew, / and what the rest of us can learn from them. //",
+    "Every Friday, / I'll share open doors: / grants, / accelerators / and opportunities you can actually apply for. //",
+    "And every single day, / I'll show you what building really looks like. / The good days / and the hard ones. //",
+    "This is Day 1. // Follow along."
+  ].join("\n\n");
+
+  // ---------- storage (light convenience only; may be unavailable) ----------
+  var KEY = "teleprompter-v1";
+  function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+  var saved = load();
+  var state = {
+    script: typeof saved.script === "string" && saved.script.trim() ? saved.script : DEFAULT_SCRIPT,
+    speed: saved.speed || 6,
+    size: saved.size || 40,
+    guide: saved.guide || 22,
+    clean: saved.clean !== undefined ? saved.clean : false,
+    mirror: !!saved.mirror,
+    countdown: saved.countdown !== undefined ? saved.countdown : true
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var el = {
+    edit: $("edit"), prompt: $("prompt"), script: $("script"),
+    speed: $("speed"), speedVal: $("speedVal"), size: $("size"), sizeVal: $("sizeVal"),
+    guidePos: $("guidePos"), guideVal: $("guideVal"),
+    cleanT: $("cleanT"), mirrorT: $("mirrorT"), countT: $("countT"),
+    start: $("start"), reset: $("reset"),
+    track: $("track"), text: $("text"), guide: $("guide"), count: $("count"), status: $("status"),
+    bar: $("bar"), play: $("play"), slower: $("slower"), faster: $("faster"), restart: $("restart"), back: $("back")
+  };
+
+  // ---------- edit screen ----------
+  function syncEdit() {
+    el.script.value = state.script;
+    el.speed.value = state.speed; el.speedVal.textContent = state.speed;
+    el.size.value = state.size; el.sizeVal.textContent = state.size;
+    el.guidePos.value = state.guide; el.guideVal.textContent = state.guide + "%";
+    el.cleanT.classList.toggle("on", state.clean);
+    el.mirrorT.classList.toggle("on", state.mirror);
+    el.countT.classList.toggle("on", state.countdown);
+  }
+  el.script.addEventListener("input", function () { state.script = el.script.value; save(); });
+  el.speed.addEventListener("input", function () { state.speed = +el.speed.value; el.speedVal.textContent = state.speed; save(); });
+  el.size.addEventListener("input", function () { state.size = +el.size.value; el.sizeVal.textContent = state.size; save(); });
+  el.guidePos.addEventListener("input", function () { state.guide = +el.guidePos.value; el.guideVal.textContent = state.guide + "%"; save(); });
+  function bindToggle(btn, key) { btn.addEventListener("click", function () { state[key] = !state[key]; btn.classList.toggle("on", state[key]); save(); }); }
+  bindToggle(el.cleanT, "clean"); bindToggle(el.mirrorT, "mirror"); bindToggle(el.countT, "countdown");
+  el.reset.addEventListener("click", function () {
+    if (el.script.value.trim() && el.script.value !== DEFAULT_SCRIPT && !confirm("Replace your current text with Script 1?")) return;
+    state.script = DEFAULT_SCRIPT; el.script.value = DEFAULT_SCRIPT; save();
+  });
+
+  // ---------- prompting ----------
+  var pos = 0, playing = false, last = 0, raf = 0, hideTimer = 0, wakeLock = null, counting = false;
+
+  function escapeHtml(s) { return s.replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function render() {
+    var src = state.script.replace(/\r/g, "");
+    if (state.clean) {
+      src = src.replace(/[ \t]*\/\/[ \t]*/g, "\n\n").replace(/[ \t]*\/[ \t]*/g, " ").replace(/[ \t]+/g, " ");
+    }
+    var paras = src.split(/\n{2,}/).map(function (p) { return p.trim(); }).filter(Boolean);
+    el.text.innerHTML = paras.map(function (p) { return "<p>" + escapeHtml(p).replace(/\n/g, "<br>") + "</p>"; }).join("");
+    el.text.style.fontSize = state.size + "px";
+    el.guide.style.top = state.guide + "vh";
+    el.guide.style.height = (state.size * 1.45 * 1.15) + "px";
+    el.guide.style.marginTop = -(state.size * 0.15) + "px";
+  }
+  function startOffset() { return window.innerHeight * state.guide / 100; }
+  function maxPos() { return el.text.offsetHeight; }
+  function pxPerSec() { return (12 + state.speed * 9) * (state.size / 40); }
+  function apply() {
+    var y = startOffset() - pos;
+    el.track.style.transform = "translateY(" + y + "px)" + (state.mirror ? " scaleX(-1)" : "");
+  }
+  function loop(ts) {
+    if (!playing) return;
+    if (last) pos += pxPerSec() * (ts - last) / 1000;
+    last = ts;
+    if (pos >= maxPos()) { pos = maxPos(); setPlaying(false); el.status.textContent = "End"; }
+    apply();
+    raf = requestAnimationFrame(loop);
+  }
+  function showStatus() { el.status.textContent = playing ? "Speed " + state.speed : "Paused · speed " + state.speed; }
+  function setPlaying(on) {
+    playing = on; last = 0;
+    el.play.textContent = on ? "Pause" : "Play";
+    showStatus();
+    cancelAnimationFrame(raf);
+    if (on) { raf = requestAnimationFrame(loop); fadeBarSoon(); } else { showBar(); }
+  }
+  function showBar() { el.bar.classList.remove("faded"); clearTimeout(hideTimer); }
+  function fadeBarSoon() { showBar(); hideTimer = setTimeout(function () { if (playing) el.bar.classList.add("faded"); }, 2500); }
+
+  function countdownThen(fn) {
+    if (!state.countdown) { fn(); return; }
+    counting = true; var n = 3;
+    el.count.classList.remove("hidden"); el.count.textContent = n;
+    var iv = setInterval(function () {
+      n--;
+      if (n <= 0) { clearInterval(iv); el.count.classList.add("hidden"); counting = false; fn(); }
+      else el.count.textContent = n;
+    }, 1000);
+  }
+  function requestWake() { try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (l) { wakeLock = l; }).catch(function () {}); } catch (e) {} }
+  function releaseWake() { try { if (wakeLock) { wakeLock.release(); wakeLock = null; } } catch (e) {} }
+  function enterFullscreen() { try { var d = document.documentElement; (d.requestFullscreen || d.webkitRequestFullscreen || function () {}).call(d); } catch (e) {} }
+  function exitFullscreen() { try { if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }
+
+  el.start.addEventListener("click", function () {
+    if (!state.script.trim()) { alert("Paste a script first."); return; }
+    el.edit.classList.add("hidden"); el.prompt.classList.remove("hidden");
+    enterFullscreen(); requestWake();
+    render(); pos = 0; apply(); setPlaying(false);
+    countdownThen(function () { setPlaying(true); });
+  });
+  el.back.addEventListener("click", function () {
+    setPlaying(false); releaseWake(); exitFullscreen();
+    el.prompt.classList.add("hidden"); el.edit.classList.remove("hidden"); syncEdit();
+  });
+  el.restart.addEventListener("click", function (e) { e.stopPropagation(); setPlaying(false); pos = 0; apply(); countdownThen(function () { setPlaying(true); }); });
+  el.play.addEventListener("click", function (e) { e.stopPropagation(); if (!counting) setPlaying(!playing); });
+  function changeSpeed(d) { state.speed = Math.max(1, Math.min(20, state.speed + d)); save(); showStatus(); }
+  el.slower.addEventListener("click", function (e) { e.stopPropagation(); changeSpeed(-1); fadeBarSoon(); });
+  el.faster.addEventListener("click", function (e) { e.stopPropagation(); changeSpeed(1); fadeBarSoon(); });
+  el.bar.addEventListener("click", function (e) { e.stopPropagation(); });
+
+  // Tap anywhere on the text to pause/play; any tap also brings controls back
+  el.prompt.addEventListener("click", function () { if (counting) return; setPlaying(!playing); });
+
+  // Drag to nudge position while paused
+  var dragY = null;
+  el.prompt.addEventListener("touchstart", function (e) { if (!playing) dragY = e.touches[0].clientY; }, { passive: true });
+  el.prompt.addEventListener("touchmove", function (e) {
+    if (dragY === null || playing) return;
+    var y = e.touches[0].clientY; pos = Math.max(0, Math.min(maxPos(), pos + (dragY - y))); dragY = y; apply();
+  }, { passive: true });
+  el.prompt.addEventListener("touchend", function () { dragY = null; });
+
+  document.addEventListener("keydown", function (e) {
+    if (el.prompt.classList.contains("hidden")) return;
+    if (e.code === "Space") { e.preventDefault(); if (!counting) setPlaying(!playing); }
+    else if (e.code === "ArrowUp") { e.preventDefault(); changeSpeed(1); }
+    else if (e.code === "ArrowDown") { e.preventDefault(); changeSpeed(-1); }
+    else if (e.code === "Escape") { el.back.click(); }
+  });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && !el.prompt.classList.contains("hidden")) requestWake(); });
+  window.addEventListener("resize", function () { if (!el.prompt.classList.contains("hidden")) { render(); apply(); } });
+
+  syncEdit();
+})();
+</script>
+</body>
+</html>
